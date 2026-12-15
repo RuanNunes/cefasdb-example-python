@@ -7,10 +7,12 @@ A Python CLI that loads sample stock from `inventory.csv` into [CefasDB](https:/
 With Docker and Compose running, from this project directory:
 
 ```sh
-docker compose up --build
+docker compose up -d --build --wait
+curl -fsS 'http://127.0.0.1:8085/inventory?sku=PEN-01'
+curl -fsS 'http://127.0.0.1:8085/inventory?sku=UNKNOWN'
 ```
 
-The app waits for CefasDB to pass `/readyz`, imports the CSV, prints the `PEN-01` result and exits with code 0. The database stays running. Stop with `docker compose down`; data remains in the named volume. `docker compose down -v` also deletes that data. To look up another SKU after starting the stack, run `docker compose run --rm app UNKNOWN`.
+Compose starts the app after CefasDB passes `/readyz`. The app imports the CSV on startup and stays running. Its health check runs a PartiQL lookup against CefasDB. Set `APP_PORT` to change the host port. Stop with `docker compose down`; data remains in the named volume. `docker compose down -v` also deletes that data.
 
 The database image uses the checksum-verified CefasDB v0.9.4 release binary (Linux amd64/arm64), persistent storage, and a durable single-node profile inspired by CefasDB's `deploy/docker-compose.yml`. The database is only available on the Compose network.
 

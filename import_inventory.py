@@ -2,8 +2,10 @@ import csv
 import json
 import os
 import sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 
@@ -19,7 +21,7 @@ def post(path, payload, *, table_exists_ok=False):
         method="POST",
     )
     try:
-        with urlopen(request, timeout=5) as response:
+        with urlopen(request, timeout=3) as response:
             return json.loads(response.read())
     except HTTPError as error:
         with error:
@@ -29,7 +31,7 @@ def post(path, payload, *, table_exists_ok=False):
         raise RuntimeError(f"{path}: HTTP {error.code} {detail}") from error
 
 
-def main():
+def seed():
     source = Path(__file__).with_name("inventory.csv")
     with source.open(encoding="utf-8", newline="") as file:
         operations = [
@@ -42,12 +44,45 @@ def main():
         ]
     post("/v1/tables", {"name": TABLE, "keySchema": {"pk": "sku"}}, table_exists_ok=True)
     post("/v1/BatchWriteItem", {"table": TABLE, "ops": operations})
-    sku = sys.argv[1] if len(sys.argv) > 1 else "PEN-01"
+
+
+def lookup(sku):
     result = post("/v1/PartiQL", {
         "Statement": f"SELECT * FROM {TABLE} WHERE sku = ?",
         "Parameters": [{"S": sku}],
     })
-    print(json.dumps(result.get("rows", [])))
+    return result.get("rows", [])
+
+
+class InventoryHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        target = urlsplit(self.path)
+        if target.path != "/inventory":
+            self.send_error(404)
+            return
+        sku = parse_qs(target.query).get("sku", ["PEN-01"])[0]
+        try:
+            body = json.dumps(lookup(sku)).encode()
+        except (OSError, URLError, RuntimeError, ValueError) as error:
+            self.log_error("Inventory lookup failed: %s", error)
+            self.send_error(503, "CefasDB read failed")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def main():
+    seed()
+    sku = sys.argv[1] if len(sys.argv) > 1 else "PEN-01"
+    if sku == "--serve":
+        with ThreadingHTTPServer(("0.0.0.0", 8080), InventoryHandler) as server:
+            print("Serving inventory on :8080", flush=True)
+            server.serve_forever()
+    else:
+        print(json.dumps(lookup(sku)))
 
 
 if __name__ == "__main__":
